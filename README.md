@@ -6,7 +6,7 @@ The tech stack:
 - back-end: ducklake, with postgres catalog, and storage on cloudflare R2
 - front-end: evidence (https://docs.evidence.dev)
 - hosted: Github Pages
-- updates: periodically via Github actions cron
+- updates: GitHub Actions on pushes to `main` and manual workflow runs
 
 > **Note: the `ci-stats` and `extension-downloads` pages are inactive for the time being.**
 > They read a ducklake whose storage lived on a Cloudflare R2 account that has been deleted, so
@@ -17,8 +17,9 @@ The tech stack:
 > - `evidence/sources/{ci_metrics,extension_downloads}/connection.yaml.disabled` - renamed, so
 >   evidence skips those source directories
 > - `make generate_sources` passes `benchmarks`, so the dead lake is never attached
-> - both entries in `FEEDS` (`feeds/run_feeds.py`), both links in `evidence/pages/index.md` and
->   `make maintain` in `maintain_dashboard.yml` are commented out
+> - both entries in `FEEDS` (`feeds/run_feeds.py`) and both links in
+>   `evidence/pages/index.md` are commented out
+> - the unused maintenance workflow has been removed
 >
 > The benchmarks dashboards are unaffected: they read a separate lake on S3 (see below).
 
@@ -44,15 +45,58 @@ The benchmarks dashboard reads a *second*, independent DuckLake, owned by the be
 - data: `s3://duckdb-benchmark-lake-847122343688/data/`, region `eu-central-1`
 
 Because the catalog is a remote database file it can only be attached `READ_ONLY`; this repo never
-writes to it. Set the following vars (read-only S3 credentials are sufficient, and are all this repo
-should hold):
+writes to it.
+
+#### GitHub Actions access
+
+The dashboard build uses GitHub OIDC to assume
+`arn:aws:iam::847122343688:role/duckdb-dev-dashboard-read` in `eu-central-1`.
+The role reuses the account's `token.actions.githubusercontent.com` provider, requires audience
+`sts.amazonaws.com`, and trusts exactly these subjects:
+
+- `repo:duckdblabs/duckdb-dev-dashboard:ref:refs/heads/main`
+- `repo:duckdblabs/duckdb-dev-dashboard:pull_request`
+
+The workflow permits builds for `main` and same-repository pull requests; fork PRs are excluded.
+The role has only the following inline policy, with no additional permission policies:
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Action": ["s3:ListBucket", "s3:GetBucketLocation"],
+      "Resource": "arn:aws:s3:::duckdb-benchmark-lake-847122343688"
+    },
+    {
+      "Effect": "Allow",
+      "Action": "s3:GetObject",
+      "Resource": "arn:aws:s3:::duckdb-benchmark-lake-847122343688/*"
+    }
+  ]
+}
+```
+
+The credentials action exports `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, and
+`AWS_SESSION_TOKEN` for a one-hour session. `make secrets` passes all three to DuckDB.
+No permanent AWS keys are required in GitHub secrets.
+
+#### Local access
+
+For local development, keep a complete read-only credential pair in `.env`:
+
 - `BENCHMARK_LAKE_S3_KEY_ID`
 - `BENCHMARK_LAKE_S3_SECRET`
 
-Both are required: `make secrets` fails if either is missing, so a missing credential surfaces there
-rather than leaving the benchmarks dashboard silently stale. `make secrets` creates
-`benchmark_s3_secret` and `benchmark_ducklake_secret` from them. The paths and region have defaults
-and only need setting to point at a different bucket: `BENCHMARK_LAKE_BUCKET`,
+If either variable is set, both must be nonempty; this pair takes precedence over standard AWS
+environment credentials and does not use `AWS_SESSION_TOKEN`. Otherwise, `make secrets` uses
+`AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, plus `AWS_SESSION_TOKEN` when present.
+Incomplete credentials fail before creating secrets. Local credentials are not changed by the
+OIDC setup.
+
+`make secrets` creates `benchmark_s3_secret` and `benchmark_ducklake_secret`. The paths and region
+have defaults and only need setting to point at a different bucket: `BENCHMARK_LAKE_BUCKET`,
 `BENCHMARK_LAKE_CATALOG`, `BENCHMARK_LAKE_DATA_PATH`, `BENCHMARK_LAKE_REGION`.
 
 To connect to it manually:
