@@ -64,10 +64,10 @@ Q_DUCKLAKE_SECRET = f"""
 # METADATA_PARAMETERS, and readers must attach it READ_ONLY (a remote database file cannot be
 # written).
 #
-# BENCHMARK_LAKE_S3_KEY_ID and BENCHMARK_LAKE_S3_SECRET are required (see validate_env), so a
-# missing credential fails 'make secrets' loudly rather than leaving the benchmarks dashboard
-# silently stale. The paths and region below have defaults and only need setting to point at a
-# different bucket.
+# GitHub Actions supplies temporary AWS credentials through OIDC. Local development can still
+# use BENCHMARK_LAKE_S3_KEY_ID and BENCHMARK_LAKE_S3_SECRET. A missing or incomplete credential
+# pair fails 'make secrets' rather than leaving the benchmarks dashboard silently stale.
+# The paths and region below have defaults and only need setting for a different bucket.
 # ---------------------------------------------------------------------------
 
 BENCHMARK_LAKE_BUCKET = os.getenv('BENCHMARK_LAKE_BUCKET', 's3://duckdb-benchmark-lake-847122343688')
@@ -75,19 +75,43 @@ BENCHMARK_LAKE_CATALOG = os.getenv('BENCHMARK_LAKE_CATALOG', f'{BENCHMARK_LAKE_B
 BENCHMARK_LAKE_DATA_PATH = os.getenv('BENCHMARK_LAKE_DATA_PATH', f'{BENCHMARK_LAKE_BUCKET}/data/')
 BENCHMARK_LAKE_REGION = os.getenv('BENCHMARK_LAKE_REGION', 'eu-central-1')
 
-# s3 secret for the benchmark lake (catalog file and data files are in the same bucket)
-# note: SCOPE is not optional here; an unscoped s3 secret becomes the default for every s3:// path
-# in the process. 'r2_secret' is scoped to an r2:// path, so the two never compete either way.
-Q_BENCHMARK_S3_SECRET = f"""
+
+def benchmark_s3_credentials():
+    # An explicitly configured local pair takes precedence. Never fill a partial pair with
+    # credentials (or a session token) from another source.
+    legacy_names = ('BENCHMARK_LAKE_S3_KEY_ID', 'BENCHMARK_LAKE_S3_SECRET')
+    use_legacy = any(name in os.environ for name in legacy_names)
+    names = legacy_names if use_legacy else ('AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY')
+    for name in names:
+        if not os.getenv(name):
+            raise ValueError(f"Env variable '{name}' is missing or empty!")
+    token = None if use_legacy else os.getenv('AWS_SESSION_TOKEN')
+    return os.environ[names[0]], os.environ[names[1]], token
+
+
+def benchmark_s3_secret_query():
+    key_id, secret, token = benchmark_s3_credentials()
+    options = {
+        'KEY_ID': key_id,
+        'SECRET': secret,
+        'REGION': BENCHMARK_LAKE_REGION,
+        # The catalog and data share this bucket. Keep this scoped so it cannot become the
+        # default secret for unrelated S3 paths.
+        'SCOPE': BENCHMARK_LAKE_BUCKET,
+    }
+    if token:
+        options['SESSION_TOKEN'] = token
+    sql_options = ',\n        '.join(
+        "{} '{}'".format(name, value.replace("'", "''")) for name, value in options.items()
+    )
+    return f"""
     CREATE OR REPLACE PERSISTENT SECRET benchmark_s3_secret (
         TYPE s3,
         PROVIDER config,
-        KEY_ID '{os.getenv('BENCHMARK_LAKE_S3_KEY_ID')}',
-        SECRET '{os.getenv('BENCHMARK_LAKE_S3_SECRET')}',
-        REGION '{BENCHMARK_LAKE_REGION}',
-        SCOPE '{BENCHMARK_LAKE_BUCKET}'
+        {sql_options}
     )
     """
+
 
 # ducklake connection secret (note: uses 'benchmark_s3_secret' defined above for bucket access)
 Q_BENCHMARK_DUCKLAKE_SECRET = f"""
@@ -104,7 +128,7 @@ def create_ducklake_secrets():
         con.execute(Q_CATALOG_SECRET)
         con.execute(Q_STORAGE_SECRET)
         con.execute(Q_DUCKLAKE_SECRET)
-        con.execute(Q_BENCHMARK_S3_SECRET)
+        con.execute(benchmark_s3_secret_query())
         con.execute(Q_BENCHMARK_DUCKLAKE_SECRET)
 
 
@@ -117,14 +141,13 @@ def validate_env():
         "DUCKLAKE_CATALOG_PG_PASSWORD",
         "DUCKLAKE_CATALOG_PG_HOST",
         "DUCKLAKE_CATALOG_PG_USER",
-        "BENCHMARK_LAKE_S3_KEY_ID",
-        "BENCHMARK_LAKE_S3_SECRET",
     ]
     for env_var in required_env_vars:
         if env_var not in os.environ.keys():
             raise ValueError(f"Env variable '{env_var}' is missing!")
         if os.getenv(env_var) == "":
             raise ValueError(f"Env variable '{env_var}' is empty!")
+    benchmark_s3_credentials()
 
 
 if __name__ == "__main__":
