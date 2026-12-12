@@ -1,7 +1,16 @@
--- Shared suite discovery and display labels for overview charts and query-history dropdowns.
--- Keep storage in the key: a new suite can arrive on one backend before the other.
+-- Discover suites across all dates and versions, including release baselines.
+with suite_platforms as (
+  select storage_type, os, cpu_arch_label, machine_label, benchmark_series, benchmark, scale_factor
+  from benchmark_geomean
+  union
+  -- Query history can show failures from partial runs with no positive timings for a geomean.
+  select storage_type, os, cpu_arch_label, machine_label, benchmark_series, benchmark, scale_factor
+  from benchmark_query_times
+  where merge_commit_date is not null and status <> 'ok'
+)
 select distinct
   storage_type,
+  concat_ws('|', coalesce(os, 'unknown'), cpu_arch_label, machine_label) as platform_id,
   benchmark_series,
   benchmark,
   scale_factor,
@@ -23,5 +32,5 @@ select distinct
     when 'h2oai' then 4
     else 5
   end as suite_order
-from benchmark_geomean
-order by storage_type, suite_order, suite_label
+from suite_platforms
+order by storage_type, platform_id, suite_order, suite_label

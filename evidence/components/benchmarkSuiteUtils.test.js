@@ -2,27 +2,47 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   benchmarkSuiteAnchor,
+  benchmarkSuitesForPlatform,
   createBenchmarkDisplayQuery,
-  initialBenchmarkSuite
+  selectBenchmarkSuite
 } from './benchmarkSuiteUtils.js';
 
 const suites = ['clickbench', 'h2oai', 'tpcds @ sf100', 'future-suite @ sf10']
   .map((benchmark_series) => ({ benchmark_series }));
 
 test('query-history links accept H2O.ai and future suites discovered in the data', () => {
-  assert.equal(initialBenchmarkSuite('h2oai', suites), 'h2oai');
-  assert.equal(initialBenchmarkSuite('future-suite @ sf10', suites), 'future-suite @ sf10');
+  assert.equal(selectBenchmarkSuite('h2oai', suites), 'h2oai');
+  assert.equal(selectBenchmarkSuite('future-suite @ sf10', suites), 'future-suite @ sf10');
 });
 
 test('unknown or unsafe URL suite values fall back to the existing default', () => {
   for (const requested of [null, undefined, '', 'absent', "h2oai'; drop table runs; --"]) {
-    assert.equal(initialBenchmarkSuite(requested, suites), 'tpcds @ sf100');
+    assert.equal(selectBenchmarkSuite(requested, suites), 'tpcds @ sf100');
   }
 });
 
-test('a storage backend without TPC-DS defaults to its first available suite', () => {
-  assert.equal(initialBenchmarkSuite(null, [{ benchmark_series: 'h2oai' }]), 'h2oai');
-  assert.equal(initialBenchmarkSuite('h2oai', []), 'tpcds @ sf100');
+test('a platform without TPC-DS defaults to its first available suite', () => {
+  assert.equal(selectBenchmarkSuite(null, [{ benchmark_series: 'h2oai' }]), 'h2oai');
+  assert.equal(selectBenchmarkSuite('h2oai', []), null);
+});
+
+test('changing platforms keeps valid suites and falls back from an unavailable scale', () => {
+  const regular = 'linux|x86_64|c6id.4xlarge';
+  const metal = 'linux|x86_64|c8id.metal-96xl';
+  const options = [
+    { platform_id: regular, benchmark_series: 'tpcds @ sf100' },
+    { platform_id: metal, benchmark_series: 'tpcds @ sf1000' },
+    { platform_id: metal, benchmark_series: 'tpch @ sf1000' },
+    { platform_id: regular, benchmark_series: 'clickbench' },
+    { platform_id: metal, benchmark_series: 'clickbench' }
+  ];
+  const regularOptions = benchmarkSuitesForPlatform(options, regular);
+  const metalOptions = benchmarkSuitesForPlatform(options, metal);
+  const current = selectBenchmarkSuite(null, regularOptions);
+  assert.equal(current, 'tpcds @ sf100');
+  assert.equal(selectBenchmarkSuite(current, metalOptions), 'tpcds @ sf1000');
+  assert.equal(selectBenchmarkSuite('tpch @ sf1000', metalOptions), 'tpch @ sf1000');
+  assert.equal(selectBenchmarkSuite('clickbench', metalOptions), 'clickbench');
 });
 
 test('dynamic overview headings preserve the existing suite anchors', () => {
