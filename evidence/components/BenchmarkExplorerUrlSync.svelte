@@ -9,6 +9,8 @@
   import { getReadonlyInputContext } from '@evidence-dev/sdk/utils/svelte';
   import { dateRangeUrlValue } from './benchmarkDateUtils.js';
 
+  export let suites;
+
   const inputs = getReadonlyInputContext();
 
   const syncUrl = (values) => {
@@ -18,6 +20,7 @@
     const end = values.date_select?.end;
     const version = values.version_select?.value;
     if (!suite || !platform || !start || !end || !version) return;
+    if (!suites?.some((option) => option.platform_id === platform && option.benchmark_series === suite)) return;
 
     // SvelteKit's shallow replaceState updates the address bar but intentionally leaves
     // $page.url unchanged. Use the real browser location so repeated Evidence input emissions do

@@ -174,6 +174,7 @@ group by q.run_id
 select benchmark_series, suite_label
 from benchmarks.benchmark_series_list
 where storage_type = 'duckdb'
+  and platform_id = '${inputs.platform_select.value}'
 order by suite_order, suite_label
 ```
 

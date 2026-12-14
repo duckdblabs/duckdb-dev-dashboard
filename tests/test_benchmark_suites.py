@@ -9,6 +9,8 @@ import duckdb
 
 ROOT = Path(__file__).resolve().parents[1]
 SUITES_SQL = (ROOT / "evidence/sources/benchmarks/benchmark_series_list.sql").read_text()
+REGULAR = "linux|x86_64|c6id.4xlarge"
+METAL = "linux|x86_64|c8id.metal-96xl"
 
 
 class BenchmarkSuitesTest(unittest.TestCase):
@@ -18,33 +20,42 @@ class BenchmarkSuitesTest(unittest.TestCase):
         self.con.execute("""
             create table benchmark_geomean (
                 storage_type varchar, benchmark_series varchar, benchmark varchar,
-                scale_factor double
+                scale_factor double, os varchar, cpu_arch_label varchar, machine_label varchar,
+                merge_commit_date date
             );
             insert into benchmark_geomean values
-                ('duckdb', 'tpcds @ sf100', 'tpcds', 100),
-                ('duckdb', 'tpch @ sf100', 'tpch', 100),
-                ('duckdb', 'clickbench', 'clickbench', null),
-                ('ducklake', 'tpcds @ sf100', 'tpcds', 100);
+                ('duckdb', 'tpcds @ sf100', 'tpcds', 100, 'linux', 'x86_64', 'c6id.4xlarge', '2026-08-01'),
+                ('duckdb', 'tpch @ sf100', 'tpch', 100, 'linux', 'x86_64', 'c6id.4xlarge', '2026-08-01'),
+                ('duckdb', 'clickbench', 'clickbench', null, 'linux', 'x86_64', 'c6id.4xlarge', '2026-08-01'),
+                ('ducklake', 'tpcds @ sf100', 'tpcds', 100, 'linux', 'x86_64', 'c6id.4xlarge', '2026-08-01');
+            create table benchmark_query_times as
+                select *, 'ok' as status from benchmark_geomean where false;
             create schema benchmarks;
         """)
 
     def refresh(self):
         self.con.execute("create or replace table benchmarks.benchmark_series_list as " + SUITES_SQL)
 
-    def options(self, storage, history=False):
+    def options(self, storage, history=False, platform=REGULAR):
         path = (ROOT / f"evidence/pages/benchmarks/{storage}/queries.md" if history
                 else ROOT / f"evidence/pages/benchmarks/{storage}.md")
         sql = re.search(r"```sql suite_options\n(.*?)\n```", path.read_text(), re.S).group(1)
-        return self.con.execute(sql).fetchall()
+        if history:
+            rows = self.con.execute(sql).fetchall()
+            return [(series, label) for platform_id, series, label in rows if platform_id == platform]
+        sql = sql.replace("'${inputs.platform_select.value}'", "?")
+        return self.con.execute(sql, [platform]).fetchall()
+
+    def add_suite(self, storage, series, benchmark, scale, *, machine="c6id.4xlarge",
+                  arch="x86_64", os="linux", merge_date="2026-08-01"):
+        self.con.execute("insert into benchmark_geomean values (?, ?, ?, ?, ?, ?, ?, ?)",
+                         [storage, series, benchmark, scale, os, arch, machine, merge_date])
 
     def test_suite_arrives_only_on_the_storage_backend_that_has_results(self):
         self.refresh()
         self.assertNotIn(("h2oai", "H2O.ai (1 billion rows)"), self.options("duckdb"))
-        self.con.execute("""
-            insert into benchmark_geomean values
-                ('duckdb', 'h2oai', 'h2oai', null),
-                ('duckdb', 'h2oai', 'h2oai', null);
-        """)
+        self.add_suite("duckdb", "h2oai", "h2oai", None)
+        self.add_suite("duckdb", "h2oai", "h2oai", None)
         self.refresh()
         for history in (False, True):
             with self.subTest(history=history):
@@ -55,11 +66,8 @@ class BenchmarkSuitesTest(unittest.TestCase):
 
     def test_h2oai_and_future_suites_appear_on_overviews_and_in_dropdowns(self):
         for storage in ("duckdb", "ducklake"):
-            self.con.execute("""
-                insert into benchmark_geomean values
-                    (?, 'h2oai', 'h2oai', null),
-                    (?, 'future-suite @ sf10', 'future-suite', 10);
-            """, [storage, storage])
+            self.add_suite(storage, "h2oai", "h2oai", None)
+            self.add_suite(storage, "future-suite @ sf10", "future-suite", 10)
         self.refresh()
         for storage in ("duckdb", "ducklake"):
             for history in (False, True):
@@ -69,11 +77,8 @@ class BenchmarkSuitesTest(unittest.TestCase):
                     self.assertIn(("future-suite @ sf10", "future-suite @ sf10"), options)
 
     def test_overview_preserves_existing_order_and_formats_other_scale_factors(self):
-        self.con.execute("""
-            insert into benchmark_geomean values
-                ('duckdb', 'h2oai', 'h2oai', null),
-                ('duckdb', 'tpch @ sf10', 'tpch', 10);
-        """)
+        self.add_suite("duckdb", "h2oai", "h2oai", None)
+        self.add_suite("duckdb", "tpch @ sf10", "tpch", 10)
         self.refresh()
         self.assertEqual(self.options("duckdb"), [
             ("tpcds @ sf100", "TPC-DS @ sf100"),
@@ -82,6 +87,47 @@ class BenchmarkSuitesTest(unittest.TestCase):
             ("clickbench", "ClickBench"),
             ("h2oai", "H2O.ai (1 billion rows)")
         ])
+
+    def test_suites_match_the_backend_os_architecture_and_machine(self):
+        self.add_suite("duckdb", "tpcds @ sf1000", "tpcds", 1000, machine="c8id.metal-96xl")
+        self.add_suite("duckdb", "clickbench", "clickbench", None, machine="c8id.metal-96xl")
+        self.add_suite("ducklake", "tpcds @ sf1000", "tpcds", 1000)
+        self.add_suite("duckdb", "tpcds @ sf10", "tpcds", 10, os="windows")
+        self.add_suite("duckdb", "tpcds @ sf30", "tpcds", 30, arch="arm64")
+        self.add_suite("duckdb", "tpcds @ sf50", "tpcds", 50, os=None)
+        self.refresh()
+        for history in (False, True):
+            with self.subTest(history=history):
+                self.assertEqual(self.options("duckdb", history, REGULAR), [
+                    ("tpcds @ sf100", "TPC-DS @ sf100"),
+                    ("tpch @ sf100", "TPC-H @ sf100"),
+                    ("clickbench", "ClickBench"),
+                ])
+                self.assertEqual(self.options("duckdb", history, METAL), [
+                    ("tpcds @ sf1000", "TPC-DS @ sf1000"), ("clickbench", "ClickBench"),
+                ])
+                self.assertEqual(self.options("ducklake", history, REGULAR), [
+                    ("tpcds @ sf100", "TPC-DS @ sf100"), ("tpcds @ sf1000", "TPC-DS @ sf1000"),
+                ])
+                self.assertEqual(self.options("ducklake", history, METAL), [])
+                self.assertEqual(self.options("duckdb", history, "unknown|x86_64|c6id.4xlarge"),
+                                 [("tpcds @ sf50", "TPC-DS @ sf50")])
+
+    def test_release_baseline_and_dated_failures_keep_their_suites_available(self):
+        self.add_suite("duckdb", "tpcds @ sf1000", "tpcds", 1000, merge_date=None)
+        self.con.execute("""
+            insert into benchmark_query_times values
+                ('duckdb', 'h2oai', 'h2oai', null, 'linux', 'x86_64', 'c6id.4xlarge', '2026-08-01', 'failed'),
+                ('duckdb', 'h2oai', 'h2oai', null, 'linux', 'x86_64', 'c6id.4xlarge', '2026-08-01', 'failed'),
+                ('duckdb', 'tpch @ sf10', 'tpch', 10, 'linux', 'x86_64', 'c6id.4xlarge', null, 'failed');
+        """)
+        self.refresh()
+        for history in (False, True):
+            with self.subTest(history=history):
+                options = self.options("duckdb", history)
+                self.assertIn(("tpcds @ sf1000", "TPC-DS @ sf1000"), options)
+                self.assertEqual(options.count(("h2oai", "H2O.ai (1 billion rows)")), 1)
+                self.assertNotIn(("tpch @ sf10", "TPC-H @ sf10"), options)
 
 
 if __name__ == "__main__":

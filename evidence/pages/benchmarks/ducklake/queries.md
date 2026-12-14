@@ -10,7 +10,7 @@ hide_toc: true
 	import { page as pageStore } from '$app/stores';
 	import { browser as isBrowser } from '$app/environment';
 
-  import { createBenchmarkDisplayQuery, initialBenchmarkSuite } from '$lib/benchmarkSuiteUtils.js';
+  import { createBenchmarkDisplayQuery } from '$lib/benchmarkSuiteUtils.js';
   import { Query as BrowserQuery } from '@evidence-dev/sdk/usql';
   import { getQueryFunction } from '@evidence-dev/component-utilities/buildQuery';
 
@@ -18,7 +18,7 @@ hide_toc: true
   const queryForDisplay = createBenchmarkDisplayQuery((text, options) =>
     BrowserQuery.create(text, executeQuery, options));
 
-  $: refreshDisplay = isBrowser && Boolean(suiteParam);
+  $: refreshDisplay = isBrowser && Boolean(suiteParam || platformParam);
   $: displayGeomean = queryForDisplay(geomean, refreshDisplay);
   $: displayVersionBaselines = queryForDisplay(version_baselines, refreshDisplay);
   $: displayRunFailures = queryForDisplay(run_failures, refreshDisplay);
@@ -35,7 +35,6 @@ hide_toc: true
 	$: startParam = isBrowser ? $pageStore.url.searchParams.get('start') : null;
 	$: endParam = isBrowser ? $pageStore.url.searchParams.get('end') : null;
 	$: versionParam = isBrowser ? $pageStore.url.searchParams.get('version') : null;
-  $: initialSuite = initialBenchmarkSuite(suiteParam, suite_options ?? []);
   $: initialPlatform = validPlatform(platformParam)
     ? platformParam
     : 'linux|x86_64|c6id.4xlarge';
@@ -46,10 +45,10 @@ hide_toc: true
 </script>
 
 ```sql suite_options
-select benchmark_series, suite_label
+select platform_id, benchmark_series, suite_label
 from benchmarks.benchmark_series_list
 where storage_type = 'ducklake'
-order by suite_label
+order by suite_order, suite_label
 ```
 
 ```sql date_options
@@ -107,14 +106,7 @@ order by major desc, minor desc
   </div>
 
   <div class="min-w-[15rem]">
-    <Dropdown
-        name=suite_select
-        data={suite_options}
-        value=benchmark_series
-        label=suite_label
-        defaultValue={initialSuite}
-        title="Benchmark suite"
-    />
+    <BenchmarkSuiteSelect suites={suite_options} {initialPlatform} requested={suiteParam} />
   </div>
 </div>
 
@@ -135,7 +127,7 @@ order by major desc, minor desc
   </div>
 </div>
 
-<BenchmarkExplorerUrlSync />
+<BenchmarkExplorerUrlSync suites={suite_options} />
 
 ```sql geomean
 select
@@ -307,7 +299,7 @@ No query runs match this suite, platform and date range.
 
 <BenchmarkQueryHistoryHeading
     suite={inputs.suite_select.value}
-    label={suite_options?.find((suite) => suite.benchmark_series === inputs.suite_select.value)?.suite_label}
+    label={inputs.suite_select.label}
     dateStart={inputs.date_select.start}
     dateEnd={inputs.date_select.end}
 />

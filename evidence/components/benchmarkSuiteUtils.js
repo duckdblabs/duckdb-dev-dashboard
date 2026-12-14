@@ -1,8 +1,11 @@
-export const initialBenchmarkSuite = (requested, suites = []) => {
+export const benchmarkSuitesForPlatform = (suites, platform) =>
+  suites?.filter((suite) => suite.platform_id === platform) ?? [];
+
+export const selectBenchmarkSuite = (requested, suites = []) => {
   // Only interpolate a URL value into page SQL after matching it to a discovered suite.
   if (suites.some((suite) => suite.benchmark_series === requested)) return requested;
   if (suites.some((suite) => suite.benchmark_series === 'tpcds @ sf100')) return 'tpcds @ sf100';
-  return suites[0]?.benchmark_series ?? 'tpcds @ sf100';
+  return suites[0]?.benchmark_series ?? null;
 };
 
 export const benchmarkSuiteAnchor = (label) => String(label ?? '')
