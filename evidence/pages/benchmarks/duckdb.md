@@ -1,6 +1,8 @@
 ---
 title: Benchmarks on DuckDB Storage
 sidebar_title: DuckDB Storage
+queries:
+  - benchmark_suite_platforms.sql
 ---
 
 ```sql date_options
@@ -170,16 +172,15 @@ where q.storage_type = 'duckdb'
 group by q.run_id
 ```
 
-```sql suite_options
-select benchmark_series, suite_label
-from benchmarks.benchmark_series_list
+```sql platform_suite_options
+select platform_id, benchmark_series, suite_label
+from ${benchmark_suite_platforms}
 where storage_type = 'duckdb'
-  and platform_id = '${inputs.platform_select.value}'
 order by suite_order, suite_label
 ```
 
 <BenchmarkSuiteOverview
-    suites={suite_options}
+    suites={platform_suite_options}
     data={geomean}
     baselines={version_baselines}
     failures={run_failures}

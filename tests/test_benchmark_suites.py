@@ -9,6 +9,7 @@ import duckdb
 
 ROOT = Path(__file__).resolve().parents[1]
 SUITES_SQL = (ROOT / "evidence/sources/benchmarks/benchmark_series_list.sql").read_text()
+PLATFORMS_SQL = (ROOT / "evidence/queries/benchmark_suite_platforms.sql").read_text()
 REGULAR = "linux|x86_64|c6id.4xlarge"
 METAL = "linux|x86_64|c8id.metal-96xl"
 
@@ -31,6 +32,8 @@ class BenchmarkSuitesTest(unittest.TestCase):
             create table benchmark_query_times as
                 select *, 'ok' as status from benchmark_geomean where false;
             create schema benchmarks;
+            create view benchmarks.geomean_runs as select * from benchmark_geomean;
+            create view benchmarks.query_times as select * from benchmark_query_times;
         """)
 
     def refresh(self):
@@ -39,12 +42,10 @@ class BenchmarkSuitesTest(unittest.TestCase):
     def options(self, storage, history=False, platform=REGULAR):
         path = (ROOT / f"evidence/pages/benchmarks/{storage}/queries.md" if history
                 else ROOT / f"evidence/pages/benchmarks/{storage}.md")
-        sql = re.search(r"```sql suite_options\n(.*?)\n```", path.read_text(), re.S).group(1)
-        if history:
-            rows = self.con.execute(sql).fetchall()
-            return [(series, label) for platform_id, series, label in rows if platform_id == platform]
-        sql = sql.replace("'${inputs.platform_select.value}'", "?")
-        return self.con.execute(sql, [platform]).fetchall()
+        sql = re.search(r"```sql platform_suite_options\n(.*?)\n```", path.read_text(), re.S).group(1)
+        sql = sql.replace("${benchmark_suite_platforms}", f"({PLATFORMS_SQL}\n)")
+        rows = self.con.execute(sql).fetchall()
+        return [(series, label) for platform_id, series, label in rows if platform_id == platform]
 
     def add_suite(self, storage, series, benchmark, scale, *, machine="c6id.4xlarge",
                   arch="x86_64", os="linux", merge_date="2026-08-01"):
@@ -128,6 +129,27 @@ class BenchmarkSuitesTest(unittest.TestCase):
                 self.assertIn(("tpcds @ sf1000", "TPC-DS @ sf1000"), options)
                 self.assertEqual(options.count(("h2oai", "H2O.ai (1 billion rows)")), 1)
                 self.assertNotIn(("tpch @ sf10", "TPC-H @ sf10"), options)
+
+    def test_platform_switch_works_with_a_cached_suite_list_without_platform_id(self):
+        self.add_suite("duckdb", "tpcds @ sf1000", "tpcds", 1000, machine="c8id.metal-96xl")
+        self.add_suite("duckdb", "clickbench", "clickbench", None, machine="c8id.metal-96xl")
+        self.refresh()
+        self.con.execute("""
+            create or replace table benchmarks.benchmark_series_list as
+            select distinct * exclude (platform_id) from benchmarks.benchmark_series_list;
+        """)
+        for history in (False, True):
+            with self.subTest(history=history):
+                regular = [
+                    ("tpcds @ sf100", "TPC-DS @ sf100"),
+                    ("tpch @ sf100", "TPC-H @ sf100"),
+                    ("clickbench", "ClickBench"),
+                ]
+                self.assertEqual(self.options("duckdb", history, REGULAR), regular)
+                self.assertEqual(self.options("duckdb", history, METAL), [
+                    ("tpcds @ sf1000", "TPC-DS @ sf1000"), ("clickbench", "ClickBench"),
+                ])
+                self.assertEqual(self.options("duckdb", history, REGULAR), regular)
 
 
 if __name__ == "__main__":
