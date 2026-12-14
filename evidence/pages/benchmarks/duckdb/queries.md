@@ -4,6 +4,8 @@ sidebar_title: Query History
 sidebar_link: false
 full_width: true
 hide_toc: true
+queries:
+  - benchmark_suite_platforms.sql
 ---
 
 <script>
@@ -44,9 +46,9 @@ hide_toc: true
   $: initialVersion = validVersion(versionParam) ? versionParam : undefined;
 </script>
 
-```sql suite_options
+```sql platform_suite_options
 select platform_id, benchmark_series, suite_label
-from benchmarks.benchmark_series_list
+from ${benchmark_suite_platforms}
 where storage_type = 'duckdb'
 order by suite_order, suite_label
 ```
@@ -106,7 +108,7 @@ order by major desc, minor desc
   </div>
 
   <div class="min-w-[15rem]">
-    <BenchmarkSuiteSelect suites={suite_options} {initialPlatform} requested={suiteParam} />
+    <BenchmarkSuiteSelect suites={platform_suite_options} {initialPlatform} requested={suiteParam} />
   </div>
 </div>
 
@@ -127,7 +129,7 @@ order by major desc, minor desc
   </div>
 </div>
 
-<BenchmarkExplorerUrlSync suites={suite_options} />
+<BenchmarkExplorerUrlSync suites={platform_suite_options} />
 
 ```sql geomean
 select
